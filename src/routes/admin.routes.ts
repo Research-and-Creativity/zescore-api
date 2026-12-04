@@ -12,6 +12,7 @@ import {
   updateUser,
   deleteUser,
 } from "../controllers/admin.controller";
+import { updateKioskStatus } from "../controllers/setting.controller";
 import { authenticate, authorizeAdmin } from "../middlewares/auth.middleware";
 
 const router = Router();
@@ -19,6 +20,7 @@ router.use(authenticate, authorizeAdmin);
 
 // Stats & recap
 router.get("/stats", getStats);
+router.patch("/kiosk-status", updateKioskStatus);
 router.get("/recap", getRecap);
 router.get("/scores/bar", getBarScores);
 

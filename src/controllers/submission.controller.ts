@@ -1,0 +1,171 @@
+import { Request, Response, NextFunction } from "express";
+import { prisma } from "../config/database";
+
+// POST /api/v1/submissions (Publik - Pendaftaran Expo)
+export const createSubmission = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const {
+      teamName,
+      productName,
+      productDescription,
+      partnerName,
+      leaderInfo,
+      leaderPhone,
+      members,
+      videoLink,
+      adminDocsLink,
+    } = req.body;
+
+    if (
+      !teamName ||
+      !productName ||
+      !productDescription ||
+      !partnerName ||
+      !leaderInfo ||
+      !leaderPhone ||
+      !videoLink ||
+      !adminDocsLink
+    ) {
+      res.status(400).json({ message: "Semua field wajib diisi." });
+      return;
+    }
+
+    const cleanPhone = String(leaderPhone).trim();
+    if (!/^\d{8,15}$/.test(cleanPhone)) {
+      res.status(400).json({
+        message: "No Telp ketua harus berupa angka (8-15 digit).",
+      });
+      return;
+    }
+
+    const isValidHttpUrl = (val: string) => {
+      try {
+        const u = new URL(val);
+        return u.protocol === "http:" || u.protocol === "https:";
+      } catch {
+        return false;
+      }
+    };
+
+    if (!isValidHttpUrl(String(videoLink).trim())) {
+      res.status(400).json({ message: "Link Video harus berupa URL yang valid (http/https)." });
+      return;
+    }
+
+    if (!isValidHttpUrl(String(adminDocsLink).trim())) {
+      res.status(400).json({
+        message: "Link Dokumen Administrasi harus berupa URL yang valid (http/https).",
+      });
+      return;
+    }
+
+    let parsedMembers: string[] = [];
+    if (Array.isArray(members)) {
+      parsedMembers = members.map((m) => String(m).trim()).filter(Boolean);
+    } else if (typeof members === "string" && members.trim()) {
+      try {
+        const json = JSON.parse(members);
+        if (Array.isArray(json)) {
+          parsedMembers = json.map((m) => String(m).trim()).filter(Boolean);
+        }
+      } catch {
+        parsedMembers = members
+          .split("\n")
+          .map((m) => m.trim())
+          .filter(Boolean);
+      }
+    }
+
+    const posterUrl = req.file ? `/uploads/posters/${req.file.filename}` : null;
+
+    const submission = await prisma.projectSubmission.create({
+      data: {
+        teamName: String(teamName).trim(),
+        productName: String(productName).trim(),
+        productDescription: String(productDescription).trim(),
+        partnerName: String(partnerName).trim(),
+        leaderInfo: String(leaderInfo).trim(),
+        leaderPhone: String(leaderPhone).trim(),
+        members: parsedMembers,
+        videoLink: String(videoLink).trim(),
+        posterUrl,
+        adminDocsLink: String(adminDocsLink).trim(),
+      },
+    });
+
+    res.status(201).json({
+      message: "Pendaftaran karya expo berhasil dikirim.",
+      data: submission,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// GET /api/v1/submissions (Admin - List semua pendaftaran)
+export const getSubmissions = async (
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const submissions = await prisma.projectSubmission.findMany({
+      orderBy: { createdAt: "desc" },
+      include: { team: { select: { id: true, teamName: true, boothNumber: true } } },
+    });
+    res.json({ data: submissions });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// PATCH /api/v1/submissions/:id/status (Admin - Update status & opsional link ke Team)
+export const updateSubmissionStatus = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const id = String(req.params.id);
+    const { status, boothNumber } = req.body;
+
+    if (!["PENDING", "APPROVED", "REJECTED"].includes(status)) {
+      res.status(400).json({ message: "Status tidak valid." });
+      return;
+    }
+
+    const existing = await prisma.projectSubmission.findUnique({ where: { id } });
+    if (!existing) {
+      res.status(404).json({ message: "Data pendaftaran tidak ditemukan." });
+      return;
+    }
+
+    let teamId = existing.teamId;
+
+    // Jika APPROVED dan belum punya Team, buat Team baru jika boothNumber diberikan
+    if (status === "APPROVED" && !teamId && boothNumber) {
+      const team = await prisma.team.create({
+        data: {
+          teamName: existing.teamName,
+          boothNumber: String(boothNumber).trim(),
+          password: "zetech2025",
+        },
+      });
+      teamId = team.id;
+    }
+
+    const updated = await prisma.projectSubmission.update({
+      where: { id },
+      data: { status, teamId },
+      include: { team: { select: { id: true, teamName: true, boothNumber: true } } },
+    });
+
+    res.json({ message: "Status pendaftaran diperbarui.", data: updated });
+  } catch (err) {
+    next(err);
+  }
+};

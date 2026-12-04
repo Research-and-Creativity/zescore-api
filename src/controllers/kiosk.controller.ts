@@ -194,9 +194,11 @@ export const submitStudentVote = async (
   res: Response,
 ): Promise<void> => {
   try {
-    const { evaluatorId, teamId, category } = req.body;
+    const { evaluatorId, idNumber, teamId, category } = req.body;
+    const rawEvaluatorId = evaluatorId ?? idNumber;
 
-    if (!evaluatorId || !teamId || !category) {
+    if (!rawEvaluatorId || !teamId || !category) {
+      console.warn("[submitStudentVote] Data vote tidak lengkap:", req.body);
       res
         .status(400)
         .json({ success: false, message: "Data vote tidak lengkap." });
@@ -214,7 +216,7 @@ export const submitStudentVote = async (
       return;
     }
 
-    const cleanVoterId = String(evaluatorId).trim();
+    const cleanVoterId = String(rawEvaluatorId).trim();
     const cleanTeamId = String(teamId).trim();
 
     const student = await prisma.user.findUnique({
@@ -236,6 +238,24 @@ export const submitStudentVote = async (
         .status(404)
         .json({ success: false, message: "Stand tidak ditemukan." });
       return;
+    }
+
+    // Cegah mahasiswa mem-vote timnya sendiri berdasarkan data ProjectSubmission
+    const submission = await prisma.projectSubmission.findUnique({
+      where: { teamId: cleanTeamId },
+      select: { leaderInfo: true, members: true },
+    });
+    if (submission) {
+      const isSelfTeam =
+        submission.leaderInfo.includes(cleanVoterId) ||
+        submission.members.some((m) => m.includes(cleanVoterId));
+      if (isSelfTeam) {
+        res.status(403).json({
+          success: false,
+          message: "Mahasiswa tidak dapat melakukan vote untuk timnya sendiri.",
+        });
+        return;
+      }
     }
 
     const voucherUsed = await prisma.assessment.findFirst({
@@ -296,9 +316,10 @@ export const submitLecturerScore = async (
   res: Response,
 ): Promise<void> => {
   try {
-    const { evaluatorId, teamId, category, score } = req.body;
+    const { evaluatorId, idNumber, teamId, category, score } = req.body;
+    const rawEvaluatorId = evaluatorId ?? idNumber;
 
-    if (!evaluatorId || !teamId || !category || score === undefined) {
+    if (!rawEvaluatorId || !teamId || !category || score === undefined) {
       res
         .status(400)
         .json({ success: false, message: "Parameter tidak lengkap." });
@@ -324,7 +345,7 @@ export const submitLecturerScore = async (
       return;
     }
 
-    const cleanVoterId = String(evaluatorId).trim();
+    const cleanVoterId = String(rawEvaluatorId).trim();
     const cleanTeamId = String(teamId).trim();
 
     const lecturer = await prisma.user.findUnique({
@@ -346,6 +367,24 @@ export const submitLecturerScore = async (
         .status(404)
         .json({ success: false, message: "Stand tidak ditemukan." });
       return;
+    }
+
+    // Cegah mahasiswa mem-vote timnya sendiri berdasarkan data ProjectSubmission
+    const submission = await prisma.projectSubmission.findUnique({
+      where: { teamId: cleanTeamId },
+      select: { leaderInfo: true, members: true },
+    });
+    if (submission) {
+      const isSelfTeam =
+        submission.leaderInfo.includes(cleanVoterId) ||
+        submission.members.some((m) => m.includes(cleanVoterId));
+      if (isSelfTeam) {
+        res.status(403).json({
+          success: false,
+          message: "Mahasiswa tidak dapat melakukan vote untuk timnya sendiri.",
+        });
+        return;
+      }
     }
 
     const already = await prisma.assessment.findUnique({

@@ -31,15 +31,16 @@ export const getRecap = async (_req: Request, res: Response) => {
 
   const recap = await Promise.all(
     teams.map(async (team) => {
-      // Vote mahasiswa — dipisah per kategori
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const votesPoster = await (prisma.assessment as any).count({
-        where: { teamId: team.id, isVoteOnly: true, category: "POSTER" },
-      });
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const votesProduct = await (prisma.assessment as any).count({
-        where: { teamId: team.id, isVoteOnly: true, category: "PRODUCT" },
-      });
+      // Total vote mahasiswa per kategori (isVoteOnly = true)
+      const [votesPoster, votesProduct] = await Promise.all([
+        prisma.assessment.count({
+          where: { teamId: team.id, isVoteOnly: true, category: "POSTER" },
+        }),
+        prisma.assessment.count({
+          where: { teamId: team.id, isVoteOnly: true, category: "PRODUCT" },
+        }),
+      ]);
+      const totalVotes = votesPoster + votesProduct;
 
       // Jumlah dosen unik yang sudah menilai (minimal 1 kategori)
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -84,7 +85,7 @@ export const getRecap = async (_req: Request, res: Response) => {
         boothNumber: team.boothNumber,
         votesPoster,
         votesProduct,
-        totalVotes: votesPoster + votesProduct,
+        totalVotes,
         assessorCount: uniqueAssessors.size,
         avgPoster,
         avgProduct,

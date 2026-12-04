@@ -38,6 +38,39 @@ model Team {
   updatedAt   DateTime @updatedAt
 
   assessments Assessment[]
+  submission  ProjectSubmission?
+}
+
+enum SubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ProjectSubmission {
+  id                 String           @id @default(uuid())
+  teamId             String?          @unique
+  teamName           String
+  productName        String
+  productDescription String
+  partnerName        String
+  leaderInfo         String           // Nama dan NIM Anggota 1 (ketua kelompok)
+  leaderPhone        String           // No Telp (ketua)
+  members            String[]         // Anggota 2 s/d 5 (Nama dan NIM)
+  videoLink          String
+  posterUrl          String?          // Path/URL file Poster (A3)
+  adminDocsLink      String           // Link dokumen administrasi (SRS, SDD, PDHUPL, BAST)
+  status             SubmissionStatus @default(PENDING)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  team Team? @relation(fields: [teamId], references: [id], onDelete: SetNull)
+}
+
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
 }
 
 model Assessment {

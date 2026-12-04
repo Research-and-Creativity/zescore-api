@@ -152,117 +152,117 @@ async function main() {
   console.log(`   ✅ ${ADMIN_ID} / ${ADMIN_PASS}`);
 
   // Teams
-  // console.log("\n🏆 Seeding Tim Peserta...");
-  // const createdTeams: { id: string; boothNumber: string; teamName: string }[] =
-  //   [];
-  // for (const t of TEAMS) {
-  //   const team = await prisma.team.upsert({
-  //     where: { boothNumber: t.boothNumber },
-  //     update: { teamName: t.teamName, password: hash(t.password) },
-  //     create: {
-  //       teamName: t.teamName,
-  //       boothNumber: t.boothNumber,
-  //       password: hash(t.password),
-  //     },
-  //   });
-  //   createdTeams.push(team);
-  //   console.log(`   ✅ Stand ${t.boothNumber} — ${t.teamName}`);
-  // }
+  console.log("\n🏆 Seeding Tim Peserta...");
+  const createdTeams: { id: string; boothNumber: string; teamName: string }[] =
+    [];
+  for (const t of TEAMS) {
+    const team = await prisma.team.upsert({
+      where: { boothNumber: t.boothNumber },
+      update: { teamName: t.teamName, password: hash(t.password) },
+      create: {
+        teamName: t.teamName,
+        boothNumber: t.boothNumber,
+        password: hash(t.password),
+      },
+    });
+    createdTeams.push(team);
+    console.log(`   ✅ Stand ${t.boothNumber} — ${t.teamName}`);
+  }
 
-  // // Students
-  // console.log("\n🎓 Seeding 50 Mahasiswa...");
-  // for (const s of STUDENTS) {
-  //   await prisma.user.upsert({
-  //     where: { id: s.id },
-  //     update: { name: s.name },
-  //     create: { id: s.id, name: s.name, role: "STUDENT" },
-  //   });
-  // }
-  // console.log(`   ✅ ${STUDENTS.length} mahasiswa berhasil di-seed`);
+  // Students
+  console.log("\n🎓 Seeding 50 Mahasiswa...");
+  for (const s of STUDENTS) {
+    await prisma.user.upsert({
+      where: { id: s.id },
+      update: { name: s.name },
+      create: { id: s.id, name: s.name, role: "STUDENT" },
+    });
+  }
+  console.log(`   ✅ ${STUDENTS.length} mahasiswa berhasil di-seed`);
 
-  // // Lecturers
-  // console.log("\n👨‍🏫 Seeding 5 Dosen Juri...");
-  // for (const l of LECTURERS) {
-  //   await prisma.user.upsert({
-  //     where: { id: l.id },
-  //     update: { name: l.name },
-  //     create: { id: l.id, name: l.name, role: "LECTURER" },
-  //   });
-  // }
-  // console.log(`   ✅ ${LECTURERS.length} dosen berhasil di-seed`);
+  // Lecturers
+  console.log("\n👨‍🏫 Seeding 5 Dosen Juri...");
+  for (const l of LECTURERS) {
+    await prisma.user.upsert({
+      where: { id: l.id },
+      update: { name: l.name },
+      create: { id: l.id, name: l.name, role: "LECTURER" },
+    });
+  }
+  console.log(`   ✅ ${LECTURERS.length} dosen berhasil di-seed`);
 
-  // // Sample votes — POSTER category per mahasiswa
-  // console.log("\n🗳️  Seeding sample vote mahasiswa (kategori POSTER)...");
-  // let voteCount = 0;
-  // for (const { si, ti } of VOTE_DIST) {
-  //   const student = STUDENTS[si];
-  //   const team = createdTeams[ti];
-  //   if (!student || !team) continue;
+  // Sample votes — POSTER category per mahasiswa
+  console.log("\n🗳️  Seeding sample vote mahasiswa (kategori POSTER)...");
+  let voteCount = 0;
+  for (const { si, ti } of VOTE_DIST) {
+    const student = STUDENTS[si];
+    const team = createdTeams[ti];
+    if (!student || !team) continue;
 
-  //   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  //   await (prisma.assessment as any).upsert({
-  //     where: {
-  //       teamId_voterId_category: {
-  //         teamId: team.id,
-  //         voterId: student.id,
-  //         category: "POSTER",
-  //       },
-  //     },
-  //     update: {},
-  //     create: {
-  //       teamId: team.id,
-  //       voterId: student.id,
-  //       category: "POSTER",
-  //       isVoteOnly: true,
-  //       totalScore: 0,
-  //     },
-  //   });
-  //   voteCount++;
-  // }
-  // console.log(`   ✅ ${voteCount} vote POSTER berhasil di-seed`);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (prisma.assessment as any).upsert({
+      where: {
+        teamId_voterId_category: {
+          teamId: team.id,
+          voterId: student.id,
+          category: "POSTER",
+        },
+      },
+      update: {},
+      create: {
+        teamId: team.id,
+        voterId: student.id,
+        category: "POSTER",
+        isVoteOnly: true,
+        totalScore: 0,
+      },
+    });
+    voteCount++;
+  }
+  console.log(`   ✅ ${voteCount} vote POSTER berhasil di-seed`);
 
-  // // Sample lecturer scores — POSTER & PRODUCT per dosen per tim
-  // console.log("\n📝 Seeding sample penilaian dosen (POSTER & PRODUCT)...");
-  // let assessCount = 0;
-  // for (const lecturer of LECTURERS) {
-  //   const scores = LECTURER_SCORES[lecturer.id];
-  //   for (let i = 0; i < createdTeams.length; i++) {
-  //     const team = createdTeams[i];
-  //     const [poster, product] = scores[i];
+  // Sample lecturer scores — POSTER & PRODUCT per dosen per tim
+  console.log("\n📝 Seeding sample penilaian dosen (POSTER & PRODUCT)...");
+  let assessCount = 0;
+  for (const lecturer of LECTURERS) {
+    const scores = LECTURER_SCORES[lecturer.id];
+    for (let i = 0; i < createdTeams.length; i++) {
+      const team = createdTeams[i];
+      const [poster, product] = scores[i];
 
-  //     for (const [cat, score] of [
-  //       ["POSTER", poster],
-  //       ["PRODUCT", product],
-  //     ] as [string, number][]) {
-  //       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  //       await (prisma.assessment as any).upsert({
-  //         where: {
-  //           teamId_voterId_category: {
-  //             teamId: team.id,
-  //             voterId: lecturer.id,
-  //             category: cat,
-  //           },
-  //         },
-  //         update: {
-  //           criteria1: cat === "POSTER" ? score : null,
-  //           criteria2: cat === "PRODUCT" ? score : null,
-  //           totalScore: score,
-  //         },
-  //         create: {
-  //           teamId: team.id,
-  //           voterId: lecturer.id,
-  //           category: cat,
-  //           isVoteOnly: false,
-  //           criteria1: cat === "POSTER" ? score : null,
-  //           criteria2: cat === "PRODUCT" ? score : null,
-  //           totalScore: score,
-  //         },
-  //       });
-  //       assessCount++;
-  //     }
-  //   }
-}
-// console.log(`   ✅ ${assessCount} penilaian dosen berhasil di-seed`);
+      for (const [cat, score] of [
+        ["POSTER", poster],
+        ["PRODUCT", product],
+      ] as [string, number][]) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        await (prisma.assessment as any).upsert({
+          where: {
+            teamId_voterId_category: {
+              teamId: team.id,
+              voterId: lecturer.id,
+              category: cat,
+            },
+          },
+          update: {
+            criteria1: cat === "POSTER" ? score : null,
+            criteria2: cat === "PRODUCT" ? score : null,
+            totalScore: score,
+          },
+          create: {
+            teamId: team.id,
+            voterId: lecturer.id,
+            category: cat,
+            isVoteOnly: false,
+            criteria1: cat === "POSTER" ? score : null,
+            criteria2: cat === "PRODUCT" ? score : null,
+            totalScore: score,
+          },
+        });
+        assessCount++;
+      }
+    }
+  }
+  console.log(`   ✅ ${assessCount} penilaian dosen berhasil di-seed`);
 
 console.log("\n" + "─".repeat(55));
 console.log("🎉 Seeding selesai!");
@@ -271,11 +271,12 @@ console.log(`  Admin      : admin_zetech     / admin123`);
 console.log(`  Tim Peserta: ${TEAMS.length} tim (A1–C2)  / zetech2025`);
 console.log(`  Mahasiswa  : ${STUDENTS.length} NIM`);
 console.log(`  Dosen Juri : ${LECTURERS.length} NIDN`);
-// console.log(`  Votes      : ${voteCount} (POSTER)`);
-// console.log(
-//   `  Penilaian  : ${assessCount} (${assessCount / 2} POSTER + ${assessCount / 2} PRODUCT)`,
-// );
+console.log(`  Votes      : ${voteCount} (POSTER)`);
+console.log(
+  `  Penilaian  : ${assessCount} (${assessCount / 2} POSTER + ${assessCount / 2} PRODUCT)`,
+);
 console.log("─".repeat(55));
+}
 
 main()
   .catch((e) => {

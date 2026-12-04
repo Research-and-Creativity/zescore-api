@@ -1,0 +1,38 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: zescore-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zescore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zescore_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-zescore}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zescore}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    image: zescore-api:v2.0.0
+    container_name: zescore-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-zescore}:${POSTGRES_PASSWORD:-zescore_secret}@db:5432/${POSTGRES_DB:-zescore}?schema=public
+      JWT_SECRET: ${JWT_SECRET:-change_this_jwt_secret}
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - uploads_data:/app/uploads
+
+volumes:
+  postgres_data:
+  uploads_data:

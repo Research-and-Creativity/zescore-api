@@ -17,6 +17,7 @@ export const createSubmission = async (
       leaderPhone,
       members,
       videoLink,
+      posterUrl,
       adminDocsLink,
     } = req.body;
 
@@ -63,6 +64,14 @@ export const createSubmission = async (
       return;
     }
 
+    const cleanPosterUrl = posterUrl ? String(posterUrl).trim() : null;
+    if (cleanPosterUrl && !isValidHttpUrl(cleanPosterUrl)) {
+      res.status(400).json({
+        message: "Link Poster (A3) harus berupa URL yang valid (http/https).",
+      });
+      return;
+    }
+
     let parsedMembers: string[] = [];
     if (Array.isArray(members)) {
       parsedMembers = members.map((m) => String(m).trim()).filter(Boolean);
@@ -80,8 +89,6 @@ export const createSubmission = async (
       }
     }
 
-    const posterUrl = req.file ? `/uploads/posters/${req.file.filename}` : null;
-
     const submission = await prisma.projectSubmission.create({
       data: {
         teamName: String(teamName).trim(),
@@ -92,7 +99,7 @@ export const createSubmission = async (
         leaderPhone: String(leaderPhone).trim(),
         members: parsedMembers,
         videoLink: String(videoLink).trim(),
-        posterUrl,
+        posterUrl: cleanPosterUrl,
         adminDocsLink: String(adminDocsLink).trim(),
       },
     });

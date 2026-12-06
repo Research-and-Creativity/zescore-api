@@ -5,7 +5,7 @@ const database_1 = require("../config/database");
 // POST /api/v1/submissions (Publik - Pendaftaran Expo)
 const createSubmission = async (req, res, next) => {
     try {
-        const { teamName, productName, productDescription, partnerName, leaderInfo, leaderPhone, members, videoLink, adminDocsLink, } = req.body;
+        const { teamName, productName, productDescription, partnerName, leaderInfo, leaderPhone, members, videoLink, posterUrl, adminDocsLink, } = req.body;
         if (!teamName ||
             !productName ||
             !productDescription ||
@@ -43,6 +43,13 @@ const createSubmission = async (req, res, next) => {
             });
             return;
         }
+        const cleanPosterUrl = posterUrl ? String(posterUrl).trim() : null;
+        if (cleanPosterUrl && !isValidHttpUrl(cleanPosterUrl)) {
+            res.status(400).json({
+                message: "Link Poster (A3) harus berupa URL yang valid (http/https).",
+            });
+            return;
+        }
         let parsedMembers = [];
         if (Array.isArray(members)) {
             parsedMembers = members.map((m) => String(m).trim()).filter(Boolean);
@@ -61,7 +68,6 @@ const createSubmission = async (req, res, next) => {
                     .filter(Boolean);
             }
         }
-        const posterUrl = req.file ? `/uploads/posters/${req.file.filename}` : null;
         const submission = await database_1.prisma.projectSubmission.create({
             data: {
                 teamName: String(teamName).trim(),
@@ -72,7 +78,7 @@ const createSubmission = async (req, res, next) => {
                 leaderPhone: String(leaderPhone).trim(),
                 members: parsedMembers,
                 videoLink: String(videoLink).trim(),
-                posterUrl,
+                posterUrl: cleanPosterUrl,
                 adminDocsLink: String(adminDocsLink).trim(),
             },
         });

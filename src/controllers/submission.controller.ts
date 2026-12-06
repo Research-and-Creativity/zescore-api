@@ -64,10 +64,10 @@ export const createSubmission = async (
       return;
     }
 
-    const cleanPosterUrl = posterUrl ? String(posterUrl).trim() : null;
-    if (cleanPosterUrl && !isValidHttpUrl(cleanPosterUrl)) {
+    const cleanPosterUrl = posterUrl ? String(posterUrl).trim() : "";
+    if (!cleanPosterUrl || !isValidHttpUrl(cleanPosterUrl)) {
       res.status(400).json({
-        message: "Link Poster (A3) harus berupa URL yang valid (http/https).",
+        message: "Link Poster (A3) wajib diisi dengan URL yang valid (http/https).",
       });
       return;
     }

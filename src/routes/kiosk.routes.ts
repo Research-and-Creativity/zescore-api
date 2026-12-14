@@ -16,7 +16,7 @@ router.get("/status", getKioskStatus);
 // Semua route penilaian di bawah ini hanya aktif jika kiosk dibuka oleh panitia
 router.use(requireKioskOpen);
 
-// Semua route ini PUBLIK (tanpa auth) — kiosk adalah mesin kasir bebas akses.
+// Semua route ini PUBLIK (tanpa auth) - kiosk adalah mesin kasir bebas akses.
 
 /**
  * GET /api/v1/kiosk/teams

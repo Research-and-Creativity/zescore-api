@@ -9,7 +9,15 @@ const ALL_CATEGORIES = ["POSTER", "PRODUCT"];
 // ─────────────────────────────────────────────────────────────────────────────
 const listTeamsForKiosk = async (_req, res) => {
     try {
+        // Hanya tim eligible: tanpa submission (manual/legacy) atau APPROVED.
+        // PENDING & REJECTED tidak boleh muncul di kiosk.
         const teams = await database_1.prisma.team.findMany({
+            where: {
+                OR: [
+                    { submission: null },
+                    { submission: { is: { status: "APPROVED" } } },
+                ],
+            },
             orderBy: { boothNumber: "asc" },
             select: { id: true, teamName: true, boothNumber: true },
         });
@@ -26,7 +34,7 @@ exports.listTeamsForKiosk = listTeamsForKiosk;
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /api/v1/kiosk/check-identity
 // Body: { idNumber }
-// Cek apakah NIM/NIDN valid SAJA — tanpa perlu teamId.
+// Cek apakah NIM/NIDN valid SAJA - tanpa perlu teamId.
 // Dipakai di step awal sebelum user memilih tim dari grid.
 // ─────────────────────────────────────────────────────────────────────────────
 const checkIdentity = async (req, res) => {
@@ -47,7 +55,8 @@ const checkIdentity = async (req, res) => {
             });
             return;
         }
-        // Untuk mahasiswa: cek dulu apakah voucher (global) masih ada sisa
+        // Untuk mahasiswa: hitung sisa voucher (global) dan tolak jika sudah habis
+        let votesRemaining;
         if (user.role === "STUDENT") {
             const used = await database_1.prisma.assessment.findMany({
                 where: { voterId: cleanId, isVoteOnly: true },
@@ -55,7 +64,8 @@ const checkIdentity = async (req, res) => {
             });
             const usedCategories = used.map((u) => u.category);
             const remaining = ALL_CATEGORIES.filter((c) => !usedCategories.includes(c));
-            if (remaining.length === 0) {
+            votesRemaining = remaining.length;
+            if (votesRemaining === 0) {
                 res.status(403).json({
                     success: false,
                     message: "Kedua voucher vote Anda (Poster & Product) sudah terpakai. Terima kasih telah berpartisipasi!",
@@ -66,7 +76,12 @@ const checkIdentity = async (req, res) => {
         res.status(200).json({
             success: true,
             message: "Identitas valid.",
-            data: { idNumber: cleanId, name: user.name, type: user.role },
+            data: {
+                idNumber: cleanId,
+                name: user.name,
+                type: user.role,
+                votesRemaining,
+            },
         });
     }
     catch (error) {
@@ -83,9 +98,9 @@ exports.checkIdentity = checkIdentity;
 // Setelah user pilih tim dari grid, cek kategori mana yang masih bisa
 // divote/dinilai untuk kombinasi evaluator + tim ini.
 //
-// MAHASISWA: voucher GLOBAL — kalau salah satu kategori sudah dipakai di
+// MAHASISWA: voucher GLOBAL - kalau salah satu kategori sudah dipakai di
 //            stand mana pun, kategori itu hilang dari remaining di SEMUA tim.
-// DOSEN:     per-tim — remaining dihitung khusus untuk tim yang dipilih.
+// DOSEN:     per-tim - remaining dihitung khusus untuk tim yang dipilih.
 // ─────────────────────────────────────────────────────────────────────────────
 const checkRemaining = async (req, res) => {
     try {
@@ -105,14 +120,26 @@ const checkRemaining = async (req, res) => {
                 .json({ success: false, message: "Identitas tidak ditemukan." });
             return;
         }
-        const team = await database_1.prisma.team.findUnique({ where: { id: cleanTeamId } });
+        const team = await database_1.prisma.team.findUnique({
+            where: { id: cleanTeamId },
+            include: { submission: { select: { status: true } } },
+        });
         if (!team) {
             res.status(404).json({ success: false, message: "Tim tidak ditemukan." });
             return;
         }
+        if (team.submission && team.submission.status !== "APPROVED") {
+            res.status(403).json({
+                success: false,
+                message: team.submission.status === "REJECTED"
+                    ? "Tim ini sudah dinonaktifkan dan tidak bisa dinilai."
+                    : "Pendaftaran tim ini belum disetujui.",
+            });
+            return;
+        }
         let remaining;
         if (user.role === "STUDENT") {
-            // GLOBAL — voucher berlaku lintas tim
+            // GLOBAL - voucher berlaku lintas tim
             const used = await database_1.prisma.assessment.findMany({
                 where: { voterId: cleanId, isVoteOnly: true },
                 select: { category: true },
@@ -124,6 +151,7 @@ const checkRemaining = async (req, res) => {
                     success: true,
                     data: {
                         remaining: [],
+                        votesRemaining: 0,
                         message: "Kedua voucher vote Anda sudah terpakai.",
                     },
                 });
@@ -131,7 +159,7 @@ const checkRemaining = async (req, res) => {
             }
         }
         else {
-            // LECTURER — per tim
+            // LECTURER - per tim
             const done = await database_1.prisma.assessment.findMany({
                 where: { voterId: cleanId, teamId: cleanTeamId, isVoteOnly: false },
                 select: { category: true },
@@ -143,13 +171,18 @@ const checkRemaining = async (req, res) => {
                     success: true,
                     data: {
                         remaining: [],
-                        message: `Anda sudah menilai semua kategori untuk Stand ${team.boothNumber} — ${team.teamName}.`,
+                        message: `Anda sudah menilai semua kategori untuk Stand ${team.boothNumber} - ${team.teamName}.`,
                     },
                 });
                 return;
             }
         }
-        res.status(200).json({ success: true, data: { remaining } });
+        res.status(200).json({
+            success: true,
+            data: user.role === "STUDENT"
+                ? { remaining, votesRemaining: remaining.length }
+                : { remaining },
+        });
     }
     catch (error) {
         console.error("[kiosk/check-remaining] ERROR:", error);
@@ -209,8 +242,17 @@ const submitStudentVote = async (req, res) => {
         // Cegah mahasiswa mem-vote timnya sendiri berdasarkan data ProjectSubmission
         const submission = await database_1.prisma.projectSubmission.findUnique({
             where: { teamId: cleanTeamId },
-            select: { leaderInfo: true, members: true },
+            select: { leaderInfo: true, members: true, status: true },
         });
+        if (submission && submission.status !== "APPROVED") {
+            res.status(403).json({
+                success: false,
+                message: submission.status === "REJECTED"
+                    ? "Tim ini sudah dinonaktifkan dan tidak bisa divote."
+                    : "Pendaftaran tim ini belum disetujui.",
+            });
+            return;
+        }
         if (submission) {
             const isSelfTeam = submission.leaderInfo.includes(cleanVoterId) ||
                 submission.members.some((m) => m.includes(cleanVoterId));
@@ -241,6 +283,11 @@ const submitStudentVote = async (req, res) => {
                 totalScore: 0,
             },
         });
+        // Sisa voucher setelah vote ini (global: 1x POSTER + 1x PRODUCT).
+        const usedCount = await database_1.prisma.assessment.count({
+            where: { voterId: cleanVoterId, isVoteOnly: true },
+        });
+        const votesRemaining = Math.max(0, ALL_CATEGORIES.length - usedCount);
         res.status(201).json({
             success: true,
             message: `Vote ${cat} untuk ${team.teamName} berhasil disimpan!`,
@@ -249,6 +296,7 @@ const submitStudentVote = async (req, res) => {
                 teamName: team.teamName,
                 boothNumber: team.boothNumber,
                 category: cat,
+                votesRemaining,
             },
         });
     }
@@ -271,7 +319,7 @@ exports.submitStudentVote = submitStudentVote;
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /api/v1/kiosk/score-lecturer
 // Body: { evaluatorId, teamId, category: "POSTER"|"PRODUCT", score: 0-100 }
-// Per tim — dosen yang sama tidak bisa menilai kategori yang sama dua kali
+// Per tim - dosen yang sama tidak bisa menilai kategori yang sama dua kali
 // UNTUK TIM YANG SAMA, tapi bebas menilai tim lain.
 // ─────────────────────────────────────────────────────────────────────────────
 const submitLecturerScore = async (req, res) => {
@@ -325,8 +373,17 @@ const submitLecturerScore = async (req, res) => {
         // Cegah mahasiswa mem-vote timnya sendiri berdasarkan data ProjectSubmission
         const submission = await database_1.prisma.projectSubmission.findUnique({
             where: { teamId: cleanTeamId },
-            select: { leaderInfo: true, members: true },
+            select: { leaderInfo: true, members: true, status: true },
         });
+        if (submission && submission.status !== "APPROVED") {
+            res.status(403).json({
+                success: false,
+                message: submission.status === "REJECTED"
+                    ? "Tim ini sudah dinonaktifkan dan tidak bisa dinilai."
+                    : "Pendaftaran tim ini belum disetujui.",
+            });
+            return;
+        }
         if (submission) {
             const isSelfTeam = submission.leaderInfo.includes(cleanVoterId) ||
                 submission.members.some((m) => m.includes(cleanVoterId));
@@ -350,7 +407,7 @@ const submitLecturerScore = async (req, res) => {
         if (already) {
             res.status(403).json({
                 success: false,
-                message: `Anda sudah menilai kategori ${cat} untuk Stand ${team.boothNumber} — ${team.teamName}.`,
+                message: `Anda sudah menilai kategori ${cat} untuk Stand ${team.boothNumber} - ${team.teamName}.`,
             });
             return;
         }

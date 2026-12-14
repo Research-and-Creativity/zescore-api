@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.updateSubmissionStatus = exports.getSubmissions = exports.createSubmission = void 0;
+exports.deleteSubmissionPermanently = exports.updateSubmissionStatus = exports.getSubmissions = exports.createSubmission = void 0;
 const database_1 = require("../config/database");
 // POST /api/v1/submissions (Publik - Pendaftaran Expo)
 const createSubmission = async (req, res, next) => {
@@ -43,10 +43,10 @@ const createSubmission = async (req, res, next) => {
             });
             return;
         }
-        const cleanPosterUrl = posterUrl ? String(posterUrl).trim() : null;
-        if (cleanPosterUrl && !isValidHttpUrl(cleanPosterUrl)) {
+        const cleanPosterUrl = posterUrl ? String(posterUrl).trim() : "";
+        if (!cleanPosterUrl || !isValidHttpUrl(cleanPosterUrl)) {
             res.status(400).json({
-                message: "Link Poster (A3) harus berupa URL yang valid (http/https).",
+                message: "Link Poster (A3) wajib diisi dengan URL yang valid (http/https).",
             });
             return;
         }
@@ -97,7 +97,16 @@ const getSubmissions = async (_req, res, next) => {
     try {
         const submissions = await database_1.prisma.projectSubmission.findMany({
             orderBy: { createdAt: "desc" },
-            include: { team: { select: { id: true, teamName: true, boothNumber: true } } },
+            include: {
+                team: {
+                    select: {
+                        id: true,
+                        teamName: true,
+                        boothNumber: true,
+                        _count: { select: { assessments: true } },
+                    },
+                },
+            },
         });
         res.json({ data: submissions });
     }
@@ -144,3 +153,45 @@ const updateSubmissionStatus = async (req, res, next) => {
     }
 };
 exports.updateSubmissionStatus = updateSubmissionStatus;
+// DELETE /api/v1/submissions/:id (Admin - Hapus permanen)
+// Hanya untuk pendaftaran berstatus REJECTED. Tim terkait (jika ada) ikut
+// dihapus, dan Assessment-nya terhapus otomatis karena onDelete: Cascade.
+const deleteSubmissionPermanently = async (req, res, next) => {
+    try {
+        const id = String(req.params.id);
+        const { confirmName } = req.body ?? {};
+        const existing = await database_1.prisma.projectSubmission.findUnique({
+            where: { id },
+        });
+        if (!existing) {
+            res.status(404).json({ message: "Data pendaftaran tidak ditemukan." });
+            return;
+        }
+        if (existing.status !== "REJECTED") {
+            res.status(400).json({
+                message: "Hanya pendaftaran berstatus Ditolak yang bisa dihapus permanen. Tolak pendaftaran terlebih dahulu.",
+            });
+            return;
+        }
+        if (String(confirmName ?? "").trim() !== existing.teamName) {
+            res.status(400).json({
+                message: "Nama tim tidak cocok. Penghapusan dibatalkan.",
+            });
+            return;
+        }
+        await database_1.prisma.$transaction(async (tx) => {
+            const teamId = existing.teamId;
+            await tx.projectSubmission.delete({ where: { id } });
+            if (teamId) {
+                await tx.team.delete({ where: { id: teamId } });
+            }
+        });
+        res.json({
+            message: "Pendaftaran dan tim berhasil dihapus permanen.",
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+};
+exports.deleteSubmissionPermanently = deleteSubmissionPermanently;

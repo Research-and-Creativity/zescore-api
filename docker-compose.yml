@@ -33,6 +33,14 @@ services:
     volumes:
       - uploads_data:/app/uploads
 
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: zescore-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - api
+
 volumes:
   postgres_data:
   uploads_data:

@@ -6,94 +6,246 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.deleteUser = exports.updateUser = exports.createUser = exports.getUsers = exports.deleteTeam = exports.updateTeam = exports.createTeam = exports.getTeams = exports.getBarScores = exports.getRecap = exports.getStats = void 0;
 const database_1 = require("../config/database");
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
+// Tim eligible = tim tanpa submission (manual/legacy) atau submission APPROVED.
+// PENDING & REJECTED tidak masuk statistik, chart, rekap, maupun kiosk.
+const getEligibleTeamIds = async () => {
+    const rows = await database_1.prisma.team.findMany({
+        where: {
+            OR: [
+                { submission: null },
+                { submission: { is: { status: "APPROVED" } } },
+            ],
+        },
+        select: { id: true },
+    });
+    return rows.map((r) => r.id);
+};
+// Nomor stand unik, jadi comparator ini selalu menghasilkan urutan tegas.
+const compareBooth = (a, b) => {
+    const na = Number(a);
+    const nb = Number(b);
+    if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb)
+        return na - nb;
+    return a.localeCompare(b);
+};
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/v1/admin/stats
 // ─────────────────────────────────────────────────────────────────────────────
 const getStats = async (_req, res) => {
-    const totalTeams = await database_1.prisma.team.count();
+    const eligibleTeamIds = await getEligibleTeamIds();
+    const teamFilter = { teamId: { in: eligibleTeamIds } };
+    const totalTeams = eligibleTeamIds.length;
     const totalVoters = await database_1.prisma.assessment.count({
-        where: { isVoteOnly: true },
+        where: { isVoteOnly: true, ...teamFilter },
+    });
+    const totalScores = await database_1.prisma.assessment.count({
+        where: { isVoteOnly: false, ...teamFilter },
     });
     const uniqueLecturers = await database_1.prisma.assessment.groupBy({
         by: ["voterId"],
-        where: { isVoteOnly: false },
+        where: { isVoteOnly: false, ...teamFilter },
     });
     const totalAssessors = uniqueLecturers.length;
     const avgResult = await database_1.prisma.assessment.aggregate({
-        where: { isVoteOnly: false },
+        where: { isVoteOnly: false, ...teamFilter },
         _avg: { totalScore: true },
     });
     const avgScoreAll = parseFloat((avgResult._avg.totalScore ?? 0).toFixed(1));
-    res.json({ totalTeams, totalVoters, totalAssessors, avgScoreAll });
+    res.json({
+        totalTeams,
+        totalVoters,
+        totalAssessors,
+        totalScores,
+        avgScoreAll,
+    });
 };
 exports.getStats = getStats;
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/v1/admin/recap
 // ─────────────────────────────────────────────────────────────────────────────
 const getRecap = async (_req, res) => {
-    const teams = await database_1.prisma.team.findMany({ orderBy: { boothNumber: "asc" } });
-    const recap = await Promise.all(teams.map(async (team) => {
-        // Total vote mahasiswa per kategori (isVoteOnly = true)
-        const [votesPoster, votesProduct] = await Promise.all([
-            database_1.prisma.assessment.count({
-                where: { teamId: team.id, isVoteOnly: true, category: "POSTER" },
-            }),
-            database_1.prisma.assessment.count({
-                where: { teamId: team.id, isVoteOnly: true, category: "PRODUCT" },
-            }),
-        ]);
-        const totalVotes = votesPoster + votesProduct;
-        // Jumlah dosen unik yang sudah menilai (minimal 1 kategori)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const allDosenAssessments = await database_1.prisma.assessment.findMany({
-            where: { teamId: team.id, isVoteOnly: false },
-            select: { voterId: true, category: true, totalScore: true },
+    const teams = await database_1.prisma.team.findMany({
+        where: {
+            OR: [
+                { submission: null },
+                { submission: { is: { status: "APPROVED" } } },
+            ],
+        },
+        orderBy: { boothNumber: "asc" },
+        select: {
+            id: true,
+            teamName: true,
+            boothNumber: true,
+            submission: { select: { status: true } },
+        },
+    });
+    const teamIds = teams.map((team) => team.id);
+    const assessments = teamIds.length === 0
+        ? []
+        : await database_1.prisma.assessment.findMany({
+            where: { teamId: { in: teamIds } },
+            select: {
+                teamId: true,
+                voterId: true,
+                category: true,
+                totalScore: true,
+                isVoteOnly: true,
+            },
         });
-        // Pisahkan per kategori
-        const posterScores = [];
-        const productScores = [];
-        const uniqueAssessors = new Set();
-        for (const a of allDosenAssessments) {
-            uniqueAssessors.add(a.voterId);
-            if (a.category === "POSTER")
-                posterScores.push(a.totalScore ?? 0);
-            if (a.category === "PRODUCT")
-                productScores.push(a.totalScore ?? 0);
+    const byTeam = new Map();
+    for (const team of teams) {
+        byTeam.set(team.id, {
+            votesPoster: 0,
+            votesProduct: 0,
+            posterScores: [],
+            productScores: [],
+            assessors: new Set(),
+        });
+    }
+    for (const assessment of assessments) {
+        const agg = byTeam.get(assessment.teamId);
+        if (!agg)
+            continue;
+        if (assessment.isVoteOnly) {
+            if (assessment.category === "POSTER")
+                agg.votesPoster += 1;
+            if (assessment.category === "PRODUCT")
+                agg.votesProduct += 1;
+            continue;
         }
-        const avg = (arr) => arr.length === 0
-            ? 0
-            : parseFloat((arr.reduce((s, v) => s + v, 0) / arr.length).toFixed(1));
-        const avgPoster = avg(posterScores);
-        const avgProduct = avg(productScores);
-        // Nilai akhir = rata-rata poster dan product (kalau salah satu kosong, pakai yang ada)
-        const filled = [avgPoster, avgProduct].filter((v) => v > 0);
-        const avgFinal = filled.length === 0
-            ? 0
-            : parseFloat((filled.reduce((s, v) => s + v, 0) / filled.length).toFixed(1));
+        agg.assessors.add(assessment.voterId);
+        const score = assessment.totalScore ?? 0;
+        if (assessment.category === "POSTER")
+            agg.posterScores.push(score);
+        if (assessment.category === "PRODUCT")
+            agg.productScores.push(score);
+    }
+    const round1 = (value) => parseFloat(value.toFixed(1));
+    const avg = (arr) => arr.length === 0
+        ? 0
+        : round1(arr.reduce((sum, value) => sum + value, 0) / arr.length);
+    const rows = teams.map((team) => {
+        const agg = byTeam.get(team.id);
+        const avgPoster = avg(agg.posterScores);
+        const avgProduct = avg(agg.productScores);
+        // Nilai akhir = rata-rata kategori yang benar-benar punya nilai.
+        // Nilai 0 yang sah tetap dipakai.
+        const scoredAverages = [];
+        if (agg.posterScores.length > 0)
+            scoredAverages.push(avgPoster);
+        if (agg.productScores.length > 0)
+            scoredAverages.push(avgProduct);
+        const avgTotalScore = avg(scoredAverages);
         return {
             teamId: team.id,
             teamName: team.teamName,
             boothNumber: team.boothNumber,
-            votesPoster,
-            votesProduct,
-            totalVotes,
-            assessorCount: uniqueAssessors.size,
+            status: team.submission?.status ?? null,
+            isManual: team.submission === null,
+            votesPoster: agg.votesPoster,
+            votesProduct: agg.votesProduct,
+            totalVotes: agg.votesPoster + agg.votesProduct,
+            assessorCount: agg.assessors.size,
             avgPoster,
             avgProduct,
-            avgTotalScore: avgFinal,
+            avgTotalScore,
+            posterScoreCount: agg.posterScores.length,
+            productScoreCount: agg.productScores.length,
+            isScored: agg.assessors.size > 0,
+            mainRank: null,
+            posterVoteRank: null,
+            productVoteRank: null,
+            overallVoteRank: null,
+            isPosterFavorite: false,
+            isProductFavorite: false,
+            isOverallFavorite: false,
         };
-    }));
-    // Sort by avgTotalScore desc
-    recap.sort((a, b) => b.avgTotalScore - a.avgTotalScore);
-    res.json(recap);
+    });
+    // Rank juara dosen. Hanya tim yang sudah dinilai yang dapat rank.
+    // Tie-break: Nilai Akhir -> Poster -> Product -> Total Vote -> Nomor Stand.
+    rows
+        .filter((row) => row.isScored)
+        .sort((a, b) => b.avgTotalScore - a.avgTotalScore ||
+        b.avgPoster - a.avgPoster ||
+        b.avgProduct - a.avgProduct ||
+        b.totalVotes - a.totalVotes ||
+        compareBooth(a.boothNumber, b.boothNumber))
+        .forEach((row, index) => {
+        row.mainRank = index + 1;
+    });
+    const assignVoteRanks = (kind) => {
+        const getPrimary = (row) => {
+            if (kind === "poster")
+                return row.votesPoster;
+            if (kind === "product")
+                return row.votesProduct;
+            return row.totalVotes;
+        };
+        rows
+            .filter((row) => getPrimary(row) > 0)
+            .sort((a, b) => {
+            const primary = getPrimary(b) - getPrimary(a);
+            if (primary !== 0)
+                return primary;
+            // Tie-break favorit: vote kategori lain -> nilai akhir -> nomor stand.
+            if (kind === "poster") {
+                const other = b.votesProduct - a.votesProduct;
+                if (other !== 0)
+                    return other;
+            }
+            else if (kind === "product") {
+                const other = b.votesPoster - a.votesPoster;
+                if (other !== 0)
+                    return other;
+            }
+            else {
+                const poster = b.votesPoster - a.votesPoster;
+                if (poster !== 0)
+                    return poster;
+            }
+            return (b.avgTotalScore - a.avgTotalScore ||
+                compareBooth(a.boothNumber, b.boothNumber));
+        })
+            .forEach((row, index) => {
+            const rank = index + 1;
+            if (kind === "poster") {
+                row.posterVoteRank = rank;
+                row.isPosterFavorite = rank === 1;
+            }
+            else if (kind === "product") {
+                row.productVoteRank = rank;
+                row.isProductFavorite = rank === 1;
+            }
+            else {
+                row.overallVoteRank = rank;
+                row.isOverallFavorite = rank === 1;
+            }
+        });
+    };
+    assignVoteRanks("poster");
+    assignVoteRanks("product");
+    assignVoteRanks("overall");
+    // Default order: rank dosen naik, tim belum dinilai di bawah.
+    rows.sort((a, b) => {
+        const aRank = a.mainRank ?? Number.POSITIVE_INFINITY;
+        const bRank = b.mainRank ?? Number.POSITIVE_INFINITY;
+        if (aRank !== bRank)
+            return aRank - bRank;
+        return compareBooth(a.boothNumber, b.boothNumber);
+    });
+    res.json(rows);
 };
 exports.getRecap = getRecap;
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/v1/admin/scores/bar
-// Data untuk bar chart — nilai rata-rata & vote per tim
+// Data untuk bar chart - nilai rata-rata & vote per tim
 // ─────────────────────────────────────────────────────────────────────────────
 const getBarScores = async (_req, res) => {
-    const teams = await database_1.prisma.team.findMany({ orderBy: { boothNumber: "asc" } });
+    const eligibleTeamIds = await getEligibleTeamIds();
+    const teams = await database_1.prisma.team.findMany({
+        where: { id: { in: eligibleTeamIds } },
+        orderBy: { boothNumber: "asc" },
+    });
     const result = await Promise.all(teams.map(async (team) => {
         const votes = await database_1.prisma.assessment.count({
             where: { teamId: team.id, isVoteOnly: true },
@@ -130,6 +282,7 @@ const getTeams = async (_req, res) => {
             boothNumber: true,
             createdAt: true,
             _count: { select: { assessments: true } },
+            submission: { select: { id: true, status: true } },
         },
     });
     res.json(teams);

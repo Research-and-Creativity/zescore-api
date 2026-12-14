@@ -122,7 +122,16 @@ export const getSubmissions = async (
   try {
     const submissions = await prisma.projectSubmission.findMany({
       orderBy: { createdAt: "desc" },
-      include: { team: { select: { id: true, teamName: true, boothNumber: true } } },
+      include: {
+        team: {
+          select: {
+            id: true,
+            teamName: true,
+            boothNumber: true,
+            _count: { select: { assessments: true } },
+          },
+        },
+      },
     });
     res.json({ data: submissions });
   } catch (err) {
@@ -172,6 +181,57 @@ export const updateSubmissionStatus = async (
     });
 
     res.json({ message: "Status pendaftaran diperbarui.", data: updated });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// DELETE /api/v1/submissions/:id (Admin - Hapus permanen)
+// Hanya untuk pendaftaran berstatus REJECTED. Tim terkait (jika ada) ikut
+// dihapus, dan Assessment-nya terhapus otomatis karena onDelete: Cascade.
+export const deleteSubmissionPermanently = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const id = String(req.params.id);
+    const { confirmName } = req.body ?? {};
+
+    const existing = await prisma.projectSubmission.findUnique({
+      where: { id },
+    });
+    if (!existing) {
+      res.status(404).json({ message: "Data pendaftaran tidak ditemukan." });
+      return;
+    }
+
+    if (existing.status !== "REJECTED") {
+      res.status(400).json({
+        message:
+          "Hanya pendaftaran berstatus Ditolak yang bisa dihapus permanen. Tolak pendaftaran terlebih dahulu.",
+      });
+      return;
+    }
+
+    if (String(confirmName ?? "").trim() !== existing.teamName) {
+      res.status(400).json({
+        message: "Nama tim tidak cocok. Penghapusan dibatalkan.",
+      });
+      return;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      const teamId = existing.teamId;
+      await tx.projectSubmission.delete({ where: { id } });
+      if (teamId) {
+        await tx.team.delete({ where: { id: teamId } });
+      }
+    });
+
+    res.json({
+      message: "Pendaftaran dan tim berhasil dihapus permanen.",
+    });
   } catch (err) {
     next(err);
   }

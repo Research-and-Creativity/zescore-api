@@ -8,7 +8,7 @@ const router = (0, express_1.Router)();
 router.get("/status", setting_controller_1.getKioskStatus);
 // Semua route penilaian di bawah ini hanya aktif jika kiosk dibuka oleh panitia
 router.use(setting_controller_1.requireKioskOpen);
-// Semua route ini PUBLIK (tanpa auth) — kiosk adalah mesin kasir bebas akses.
+// Semua route ini PUBLIK (tanpa auth) - kiosk adalah mesin kasir bebas akses.
 /**
  * GET /api/v1/kiosk/teams
  * List semua tim untuk grid pemilihan.

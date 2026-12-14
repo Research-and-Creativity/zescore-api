@@ -7,6 +7,7 @@ const router = (0, express_1.Router)();
 // Publik: pendaftaran karya expo
 router.post("/", submission_controller_1.createSubmission);
 // Admin: lihat & kelola pendaftaran
-router.get("/", auth_middleware_1.authenticate, submission_controller_1.getSubmissions);
-router.patch("/:id/status", auth_middleware_1.authenticate, submission_controller_1.updateSubmissionStatus);
+router.get("/", auth_middleware_1.authenticate, auth_middleware_1.authorizeAdmin, submission_controller_1.getSubmissions);
+router.patch("/:id/status", auth_middleware_1.authenticate, auth_middleware_1.authorizeAdmin, submission_controller_1.updateSubmissionStatus);
+router.delete("/:id", auth_middleware_1.authenticate, auth_middleware_1.authorizeAdmin, submission_controller_1.deleteSubmissionPermanently);
 exports.default = router;

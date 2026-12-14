@@ -3,8 +3,9 @@ import {
   createSubmission,
   getSubmissions,
   updateSubmissionStatus,
+  deleteSubmissionPermanently,
 } from "../controllers/submission.controller";
-import { authenticate } from "../middlewares/auth.middleware";
+import { authenticate, authorizeAdmin } from "../middlewares/auth.middleware";
 
 const router = Router();
 
@@ -12,7 +13,8 @@ const router = Router();
 router.post("/", createSubmission);
 
 // Admin: lihat & kelola pendaftaran
-router.get("/", authenticate, getSubmissions);
-router.patch("/:id/status", authenticate, updateSubmissionStatus);
+router.get("/", authenticate, authorizeAdmin, getSubmissions);
+router.patch("/:id/status", authenticate, authorizeAdmin, updateSubmissionStatus);
+router.delete("/:id", authenticate, authorizeAdmin, deleteSubmissionPermanently);
 
 export default router;

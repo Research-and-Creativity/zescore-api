@@ -381,26 +381,71 @@ export const createTeam = async (req: Request, res: Response) => {
 export const updateTeam = async (req: Request, res: Response) => {
   const id = req.params.id as string;
   const { teamName, boothNumber, password } = req.body;
+
+  const cleanTeamName =
+    typeof teamName === "string" ? teamName.trim() : undefined;
+  const cleanBoothNumber =
+    typeof boothNumber === "string" ? boothNumber.trim() : undefined;
+
   const data: Record<string, unknown> = {};
-  if (teamName) data.teamName = teamName;
-  if (boothNumber) data.boothNumber = boothNumber;
+  if (cleanTeamName) data.teamName = cleanTeamName;
+  if (cleanBoothNumber) data.boothNumber = cleanBoothNumber;
   if (password) data.password = await bcrypt.hash(password, 10);
   if (Object.keys(data).length === 0) {
     res.status(400).json({ message: "Tidak ada field yang diubah." });
     return;
   }
-  const team = await prisma.team.update({
-    where: { id },
-    data,
-    select: {
-      id: true,
-      teamName: true,
-      boothNumber: true,
-      createdAt: true,
-      _count: { select: { assessments: true } },
-    },
-  });
-  res.json(team);
+
+  // Validasi duplikat sebelum update supaya pesannya jelas.
+  if (cleanBoothNumber) {
+    const existingBooth = await prisma.team.findFirst({
+      where: { boothNumber: cleanBoothNumber, id: { not: id } },
+      select: { id: true },
+    });
+    if (existingBooth) {
+      res.status(409).json({
+        message: `Nomor stand "${cleanBoothNumber}" sudah digunakan.`,
+      });
+      return;
+    }
+  }
+  if (cleanTeamName) {
+    const existingName = await prisma.team.findFirst({
+      where: { teamName: cleanTeamName, id: { not: id } },
+      select: { id: true },
+    });
+    if (existingName) {
+      res.status(409).json({
+        message: `Nama tim "${cleanTeamName}" sudah digunakan.`,
+      });
+      return;
+    }
+  }
+
+  try {
+    const team = await prisma.team.update({
+      where: { id },
+      data,
+      select: {
+        id: true,
+        teamName: true,
+        boothNumber: true,
+        createdAt: true,
+        _count: { select: { assessments: true } },
+      },
+    });
+    res.json(team);
+  } catch (error) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if ((error as any)?.code === "P2002") {
+      res.status(409).json({
+        message: "Nama tim atau nomor stand sudah digunakan.",
+      });
+      return;
+    }
+    console.error("[admin/teams/:id] ERROR:", error);
+    res.status(500).json({ message: "Gagal memperbarui tim." });
+  }
 };
 
 // DELETE /api/v1/admin/teams/:id

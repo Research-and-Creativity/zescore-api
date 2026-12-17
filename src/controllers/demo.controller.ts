@@ -3,10 +3,22 @@ import bcrypt from "bcryptjs";
 import { prisma } from "../config/database";
 
 const DEMO_MODE_KEY = "demo_mode";
-const DEMO_TEAM_NAME = "[DEMO] Tim Uji Coba";
-const DEMO_BOOTH = "DEMO-01";
-const DEMO_LECTURER_ID = "9999999999";
-const DEMO_LECTURER_NAME = "Dosen Demo";
+
+const DEMO_TEAMS = [
+  { teamName: "[DEMO] Tim Uji Coba 1", boothNumber: "DEMO-01" },
+  { teamName: "[DEMO] Tim Uji Coba 2", boothNumber: "DEMO-02" },
+  { teamName: "[DEMO] Tim Uji Coba 3", boothNumber: "DEMO-03" },
+  { teamName: "[DEMO] Tim Uji Coba 4", boothNumber: "DEMO-04" },
+  { teamName: "[DEMO] Tim Uji Coba 5", boothNumber: "DEMO-05" },
+] as const;
+
+const DEMO_LECTURERS = [
+  { id: "9999999991", name: "Dosen Demo 1" },
+  { id: "9999999992", name: "Dosen Demo 2" },
+  { id: "9999999993", name: "Dosen Demo 3" },
+  { id: "9999999994", name: "Dosen Demo 4" },
+  { id: "9999999995", name: "Dosen Demo 5" },
+] as const;
 
 export const isDemoMode = async (): Promise<boolean> => {
   const setting = await prisma.appSetting.findUnique({
@@ -94,55 +106,61 @@ export const seedDemo = async (
 ) => {
   try {
     const result = await prisma.$transaction(async (tx) => {
-      // Dosen demo (untuk testing cepat; dosen real tetap bisa dipakai)
-      const lecturer = await tx.user.upsert({
-        where: { id: DEMO_LECTURER_ID },
-        update: {
-          name: DEMO_LECTURER_NAME,
-          role: "LECTURER",
-          isDemo: true,
-        },
-        create: {
-          id: DEMO_LECTURER_ID,
-          name: DEMO_LECTURER_NAME,
-          role: "LECTURER",
-          isDemo: true,
-        },
-      });
-
-      // Tim demo: tanpa submission => eligible oleh rule kiosk existing.
-      // Upsert by unique teamName; keep boothNumber stable.
-      const existingByName = await tx.team.findUnique({
-        where: { teamName: DEMO_TEAM_NAME },
-      });
-
-      let team;
-      if (existingByName) {
-        team = await tx.team.update({
-          where: { id: existingByName.id },
-          data: {
-            boothNumber: DEMO_BOOTH,
-            isDemo: true,
-          },
+      // 5 dosen demo (idempotent)
+      const lecturers = [];
+      for (const d of DEMO_LECTURERS) {
+        const lecturer = await tx.user.upsert({
+          where: { id: d.id },
+          update: { name: d.name, role: "LECTURER", isDemo: true },
+          create: { id: d.id, name: d.name, role: "LECTURER", isDemo: true },
         });
-      } else {
-        // Ensure booth number not taken by a real team.
-        const boothTaken = await tx.team.findUnique({
-          where: { boothNumber: DEMO_BOOTH },
+        lecturers.push({ id: lecturer.id, name: lecturer.name });
+      }
+
+      // 5 tim demo (idempotent, tanpa submission => eligible oleh rule kiosk)
+      const teams = [];
+      const password = await bcrypt.hash("demo123", 10);
+      for (const t of DEMO_TEAMS) {
+        const existingByName = await tx.team.findUnique({
+          where: { teamName: t.teamName },
         });
-        if (boothTaken && !boothTaken.isDemo) {
-          throw new Error(
-            `Nomor stand ${DEMO_BOOTH} sudah dipakai tim real. Ubah DEMO_BOOTH di backend.`,
-          );
+
+        let team;
+        if (existingByName) {
+          team = await tx.team.update({
+            where: { id: existingByName.id },
+            data: { boothNumber: t.boothNumber, isDemo: true },
+          });
+        } else {
+          const boothTaken = await tx.team.findUnique({
+            where: { boothNumber: t.boothNumber },
+          });
+          if (boothTaken && !boothTaken.isDemo) {
+            throw new Error(
+              `Nomor stand ${t.boothNumber} sudah dipakai tim real. Ubah konfigurasi demo booth di backend.`,
+            );
+          }
+          if (boothTaken && boothTaken.isDemo) {
+            // Booth sudah dipakai tim demo lain (nama beda) - update tim itu.
+            team = await tx.team.update({
+              where: { id: boothTaken.id },
+              data: { teamName: t.teamName, isDemo: true },
+            });
+          } else {
+            team = await tx.team.create({
+              data: {
+                teamName: t.teamName,
+                boothNumber: t.boothNumber,
+                password,
+                isDemo: true,
+              },
+            });
+          }
         }
-        const password = await bcrypt.hash("demo123", 10);
-        team = await tx.team.create({
-          data: {
-            teamName: DEMO_TEAM_NAME,
-            boothNumber: DEMO_BOOTH,
-            password,
-            isDemo: true,
-          },
+        teams.push({
+          id: team.id,
+          teamName: team.teamName,
+          boothNumber: team.boothNumber,
         });
       }
 
@@ -153,22 +171,18 @@ export const seedDemo = async (
         create: { key: DEMO_MODE_KEY, value: "true" },
       });
 
-      return { team, lecturer };
+      return { teams, lecturers };
     });
 
     res.status(201).json({
       message:
-        "Data demo berhasil dibuat. Mode demo aktif, kiosk hanya menampilkan tim demo.",
+        "Data demo berhasil dibuat (5 tim, 5 dosen). Mode demo aktif, kiosk hanya menampilkan tim demo.",
       demoMode: true,
-      team: {
-        id: result.team.id,
-        teamName: result.team.teamName,
-        boothNumber: result.team.boothNumber,
-      },
-      lecturer: {
-        id: result.lecturer.id,
-        name: result.lecturer.name,
-      },
+      teams: result.teams,
+      lecturers: result.lecturers,
+      // Backward-compatible single fields (dipakai FE lama)
+      team: result.teams[0],
+      lecturer: result.lecturers[0],
     });
   } catch (err) {
     next(err);
@@ -195,12 +209,8 @@ export const resetDemo = async (
 
       const assessmentWhere = {
         OR: [
-          ...(demoTeamIds.length > 0
-            ? [{ teamId: { in: demoTeamIds } }]
-            : []),
-          ...(demoUserIds.length > 0
-            ? [{ voterId: { in: demoUserIds } }]
-            : []),
+          ...(demoTeamIds.length > 0 ? [{ teamId: { in: demoTeamIds } }] : []),
+          ...(demoUserIds.length > 0 ? [{ voterId: { in: demoUserIds } }] : []),
         ],
       };
 

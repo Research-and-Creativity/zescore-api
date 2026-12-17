@@ -4,9 +4,11 @@ import bcrypt from "bcryptjs";
 
 // Tim eligible = tim tanpa submission (manual/legacy) atau submission APPROVED.
 // PENDING & REJECTED tidak masuk statistik, chart, rekap, maupun kiosk.
+// Tim demo (isDemo) dikecualikan agar data testing tidak mencemari rekap real.
 const getEligibleTeamIds = async (): Promise<string[]> => {
   const rows = await prisma.team.findMany({
     where: {
+      isDemo: false,
       OR: [
         { submission: null },
         { submission: { is: { status: "APPROVED" } } },
@@ -64,6 +66,7 @@ export const getStats = async (_req: Request, res: Response) => {
 export const getRecap = async (_req: Request, res: Response) => {
   const teams = await prisma.team.findMany({
     where: {
+      isDemo: false,
       OR: [
         { submission: null },
         { submission: { is: { status: "APPROVED" } } },

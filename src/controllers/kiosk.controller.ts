@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { prisma } from "../config/database";
+import { isDemoMode } from "./demo.controller";
 
 type Category = "POSTER" | "PRODUCT";
 const ALL_CATEGORIES: Category[] = ["POSTER", "PRODUCT"];
@@ -13,10 +14,15 @@ export const listTeamsForKiosk = async (
   res: Response,
 ): Promise<void> => {
   try {
+    const demoMode = await isDemoMode();
+
     // Hanya tim eligible: tanpa submission (manual/legacy) atau APPROVED.
     // PENDING & REJECTED tidak boleh muncul di kiosk.
+    // Mode demo ON  => hanya tim demo (tim real tersembunyi).
+    // Mode demo OFF => hanya tim non-demo (data demo tidak bocor).
     const teams = await prisma.team.findMany({
       where: {
+        isDemo: demoMode,
         OR: [
           { submission: null },
           { submission: { is: { status: "APPROVED" } } },

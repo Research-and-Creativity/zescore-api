@@ -13,6 +13,12 @@ import {
   deleteUser,
 } from "../controllers/admin.controller";
 import { updateKioskStatus } from "../controllers/setting.controller";
+import {
+  getDemoStatus,
+  updateDemoStatus,
+  seedDemo,
+  resetDemo,
+} from "../controllers/demo.controller";
 import { authenticate, authorizeAdmin } from "../middlewares/auth.middleware";
 
 const router = Router();
@@ -23,6 +29,12 @@ router.get("/stats", getStats);
 router.patch("/kiosk-status", updateKioskStatus);
 router.get("/recap", getRecap);
 router.get("/scores/bar", getBarScores);
+
+// Demo mode (testing dosen tanpa mengganggu data real)
+router.get("/demo/status", getDemoStatus);
+router.patch("/demo/status", updateDemoStatus);
+router.post("/demo/seed", seedDemo);
+router.post("/demo/reset", resetDemo);
 
 // Teams CRUD
 router.get("/teams", getTeams);

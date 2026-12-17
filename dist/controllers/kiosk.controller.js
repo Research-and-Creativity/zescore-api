@@ -1,7 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.submitLecturerScore = exports.submitStudentVote = exports.checkRemaining = exports.checkIdentity = exports.listTeamsForKiosk = void 0;
+exports.getLecturerProgress = exports.submitLecturerScore = exports.submitStudentVote = exports.checkRemaining = exports.checkIdentity = exports.listTeamsForKiosk = void 0;
 const database_1 = require("../config/database");
+const demo_controller_1 = require("./demo.controller");
 const ALL_CATEGORIES = ["POSTER", "PRODUCT"];
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/v1/kiosk/teams
@@ -9,10 +10,14 @@ const ALL_CATEGORIES = ["POSTER", "PRODUCT"];
 // ─────────────────────────────────────────────────────────────────────────────
 const listTeamsForKiosk = async (_req, res) => {
     try {
+        const demoMode = await (0, demo_controller_1.isDemoMode)();
         // Hanya tim eligible: tanpa submission (manual/legacy) atau APPROVED.
         // PENDING & REJECTED tidak boleh muncul di kiosk.
+        // Mode demo ON  => hanya tim demo (tim real tersembunyi).
+        // Mode demo OFF => hanya tim non-demo (data demo tidak bocor).
         const teams = await database_1.prisma.team.findMany({
             where: {
+                isDemo: demoMode,
                 OR: [
                     { submission: null },
                     { submission: { is: { status: "APPROVED" } } },
@@ -452,3 +457,68 @@ const submitLecturerScore = async (req, res) => {
     }
 };
 exports.submitLecturerScore = submitLecturerScore;
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /api/v1/kiosk/lecturer-progress
+// Body: { idNumber }
+// Cek apakah dosen sudah menilai semua kategori untuk semua tim eligible.
+// Dipakai FE untuk auto-redirect ke login kiosk saat penilaian sudah lengkap.
+// ─────────────────────────────────────────────────────────────────────────────
+const getLecturerProgress = async (req, res) => {
+    try {
+        const { idNumber } = req.body;
+        if (!idNumber) {
+            res
+                .status(400)
+                .json({ success: false, message: "idNumber wajib diisi." });
+            return;
+        }
+        const cleanId = String(idNumber).trim();
+        const user = await database_1.prisma.user.findUnique({ where: { id: cleanId } });
+        if (!user || user.role !== "LECTURER") {
+            res
+                .status(404)
+                .json({ success: false, message: "Dosen tidak ditemukan." });
+            return;
+        }
+        const demoMode = await (0, demo_controller_1.isDemoMode)();
+        const teams = await database_1.prisma.team.findMany({
+            where: {
+                isDemo: demoMode,
+                OR: [
+                    { submission: null },
+                    { submission: { is: { status: "APPROVED" } } },
+                ],
+            },
+            select: { id: true },
+        });
+        const teamIds = teams.map((t) => t.id);
+        const totalTasks = teamIds.length * ALL_CATEGORIES.length;
+        const doneTasks = totalTasks === 0
+            ? 0
+            : await database_1.prisma.assessment.count({
+                where: {
+                    voterId: cleanId,
+                    isVoteOnly: false,
+                    teamId: { in: teamIds },
+                    category: { in: ALL_CATEGORIES },
+                },
+            });
+        const remainingTasks = Math.max(0, totalTasks - doneTasks);
+        res.status(200).json({
+            success: true,
+            data: {
+                allDone: totalTasks > 0 && remainingTasks === 0,
+                remainingTasks,
+                totalTasks,
+                doneTasks,
+            },
+        });
+    }
+    catch (error) {
+        console.error("[kiosk/lecturer-progress] ERROR:", error);
+        res
+            .status(500)
+            .json({ success: false, message: "Gagal memeriksa progres penilaian." });
+    }
+};
+exports.getLecturerProgress = getLecturerProgress;

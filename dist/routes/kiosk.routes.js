@@ -25,6 +25,11 @@ router.post("/check-identity", kiosk_controller_1.checkIdentity);
  */
 router.post("/check-remaining", kiosk_controller_1.checkRemaining);
 /**
+ * POST /api/v1/kiosk/lecturer-progress
+ * Cek apakah dosen sudah menilai semua kategori untuk semua tim eligible.
+ */
+router.post("/lecturer-progress", kiosk_controller_1.getLecturerProgress);
+/**
  * POST /api/v1/kiosk/vote-student
  */
 router.post("/vote-student", kiosk_controller_1.submitStudentVote);

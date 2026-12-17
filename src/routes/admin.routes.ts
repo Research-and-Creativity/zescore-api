@@ -1,4 +1,5 @@
 import { Router } from "express";
+import multer from "multer";
 import {
   getStats,
   getRecap,
@@ -11,6 +12,7 @@ import {
   createUser,
   updateUser,
   deleteUser,
+  importUsers,
 } from "../controllers/admin.controller";
 import { updateKioskStatus } from "../controllers/setting.controller";
 import {
@@ -47,5 +49,9 @@ router.get("/users", getUsers);
 router.post("/users", createUser);
 router.put("/users/:id", updateUser);
 router.delete("/users/:id", deleteUser);
+
+// CSV/Excel Import Users
+const upload = multer({ storage: multer.memoryStorage() })
+router.post("/users/import", upload.single("file"), importUsers);
 
 export default router;

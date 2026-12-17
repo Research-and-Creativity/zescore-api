@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import { prisma } from "../config/database";
 import bcrypt from "bcryptjs";
+import multer from "multer";
+import * as XLSX from "xlsx";
 
 // Tim eligible = tim tanpa submission (manual/legacy) atau submission APPROVED.
 // PENDING & REJECTED tidak masuk statistik, chart, rekap, maupun kiosk.
@@ -539,4 +541,137 @@ export const deleteUser = async (req: Request, res: Response) => {
   const id = req.params.id as string;
   await prisma.user.delete({ where: { id } });
   res.json({ message: "User berhasil dihapus." });
+};
+
+// POST /api/v1/admin/users/import
+// Body: multipart/form-data dengan file CSV/Excel dan type=mahasiswa|dosen
+// Return: { imported, skipped, errors }
+export const importUsers = async (req: Request, res: Response) => {
+  try {
+    const file = req.file
+    const type = req.body.type as string
+
+    if (!file) {
+      res.status(400).json({ message: "File tidak ditemukan." })
+      return
+    }
+
+    if (!type || !['mahasiswa', 'dosen'].includes(type)) {
+      res.status(400).json({ message: "Type harus 'mahasiswa' atau 'dosen'." })
+      return
+    }
+
+    // Parse file
+    let raw: unknown[][]
+    try {
+      const workbook = XLSX.read(file.buffer, { type: 'buffer' })
+      const worksheet = workbook.Sheets[workbook.SheetNames[0]]
+      raw = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
+        header: 1,
+        defval: '',
+      })
+    } catch (err) {
+      res.status(400).json({ message: `Gagal membaca file: ${(err as Error).message}` })
+      return
+    }
+
+    if (raw.length === 0) {
+      res.status(400).json({ message: "File kosong." })
+      return
+    }
+
+    const headers = (raw[0] as unknown[]).map((h) =>
+      String(h ?? '').trim().replace(/^\uFEFF/, ''),
+    )
+    const expectedHeaders = type === 'dosen'
+      ? ['DOSEN', 'KODE', 'NIK/NIP', 'NIDN', 'EMAIL']
+      : ['No.', 'Nama', 'NIM']
+    const missingHeaders = expectedHeaders.filter((h) => !headers.includes(h))
+    if (missingHeaders.length > 0) {
+      res.status(400).json({
+        message: `Header tidak sesuai untuk ${type === 'dosen' ? 'Dosen' : 'Mahasiswa'}. ` +
+          `Ditemukan: [${headers.join(', ')}]. Diperlukan: [${expectedHeaders.join(', ')}].`,
+      })
+      return
+    }
+
+    const objectData = raw.slice(1).map((row) => {
+      const cells = row as unknown[]
+      const obj: Record<string, string> = {}
+      headers.forEach((header, index) => {
+        const cell = cells[index]
+        obj[header] = cell === undefined || cell === null ? '' : String(cell).trim()
+      })
+      return obj
+    })
+
+    if (objectData.length === 0) {
+      res.status(400).json({ message: "File tidak memiliki baris data." })
+      return
+    }
+
+    // Ambil user existing dari DB
+    const existing = await prisma.user.findMany({
+      where: { role: { in: ['STUDENT', 'LECTURER'] } },
+      select: { id: true, name: true },
+    })
+    const seenIds = new Set(existing.map((u) => String(u.id).trim().toLowerCase()))
+
+    const skipped: Array<{ id: string; name: string; reason: string }> = []
+    const errors: Array<{ row: number; message: string }> = []
+    let imported = 0
+
+    for (const [index, row] of objectData.entries()) {
+      let user: { id: string; name: string; role: 'STUDENT' | 'LECTURER' } | null = null
+
+      if (type === 'mahasiswa') {
+        const id = (row['NIM'] ?? '').trim()
+        const name = (row['Nama'] ?? '').trim()
+        if (!id || !name) {
+          errors.push({
+            row: index + 2,
+            message: "NIM dan Nama wajib diisi.",
+          })
+          continue
+        }
+        user = { id, name, role: 'STUDENT' }
+      } else {
+        const id = ((row['NIDN'] ?? '').trim() || (row['NIK/NIP'] ?? '').trim())
+        const name = (row['DOSEN'] ?? '').trim()
+        if (!id || !name) {
+          errors.push({
+            row: index + 2,
+            message: "NIDN (atau NIK/NIP) dan Nama DOSEN wajib diisi.",
+          })
+          continue
+        }
+        user = { id, name, role: 'LECTURER' }
+      }
+
+      const key = user.id.toLowerCase()
+      if (seenIds.has(key)) {
+        skipped.push({ id: user.id, name: user.name, reason: 'sudah terdaftar' })
+        continue
+      }
+
+      seenIds.add(key)
+
+      try {
+        await prisma.user.create({
+          data: { id: user.id, name: user.name, role: user.role },
+        })
+        imported += 1
+      } catch (err) {
+        const msg = (err as { code?: string })?.code === 'P2002'
+          ? `ID ${user.id} sudah ada (race condition).`
+          : 'Gagal menyimpan data.'
+        errors.push({ row: index + 2, message: msg })
+      }
+    }
+
+    res.json({ imported, skipped, errors })
+  } catch (err) {
+    console.error('[admin/users/import] ERROR:', err)
+    res.status(500).json({ message: "Gagal mengimport data." })
+  }
 };

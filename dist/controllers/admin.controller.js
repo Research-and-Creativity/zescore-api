@@ -1,16 +1,52 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.deleteUser = exports.updateUser = exports.createUser = exports.getUsers = exports.deleteTeam = exports.updateTeam = exports.createTeam = exports.getTeams = exports.getBarScores = exports.getRecap = exports.getStats = void 0;
+exports.importUsers = exports.deleteUser = exports.updateUser = exports.createUser = exports.getUsers = exports.deleteTeam = exports.updateTeam = exports.createTeam = exports.getTeams = exports.getBarScores = exports.getRecap = exports.getStats = void 0;
 const database_1 = require("../config/database");
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const XLSX = __importStar(require("xlsx"));
 // Tim eligible = tim tanpa submission (manual/legacy) atau submission APPROVED.
 // PENDING & REJECTED tidak masuk statistik, chart, rekap, maupun kiosk.
+// Tim demo (isDemo) dikecualikan agar data testing tidak mencemari rekap real.
 const getEligibleTeamIds = async () => {
     const rows = await database_1.prisma.team.findMany({
         where: {
+            isDemo: false,
             OR: [
                 { submission: null },
                 { submission: { is: { status: "APPROVED" } } },
@@ -66,6 +102,7 @@ exports.getStats = getStats;
 const getRecap = async (_req, res) => {
     const teams = await database_1.prisma.team.findMany({
         where: {
+            isDemo: false,
             OR: [
                 { submission: null },
                 { submission: { is: { status: "APPROVED" } } },
@@ -482,3 +519,123 @@ const deleteUser = async (req, res) => {
     res.json({ message: "User berhasil dihapus." });
 };
 exports.deleteUser = deleteUser;
+// POST /api/v1/admin/users/import
+// Body: multipart/form-data dengan file CSV/Excel dan type=mahasiswa|dosen
+// Return: { imported, skipped, errors }
+const importUsers = async (req, res) => {
+    try {
+        const file = req.file;
+        const type = req.body.type;
+        if (!file) {
+            res.status(400).json({ message: "File tidak ditemukan." });
+            return;
+        }
+        if (!type || !['mahasiswa', 'dosen'].includes(type)) {
+            res.status(400).json({ message: "Type harus 'mahasiswa' atau 'dosen'." });
+            return;
+        }
+        // Parse file
+        let raw;
+        try {
+            const workbook = XLSX.read(file.buffer, { type: 'buffer' });
+            const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+            raw = XLSX.utils.sheet_to_json(worksheet, {
+                header: 1,
+                defval: '',
+            });
+        }
+        catch (err) {
+            res.status(400).json({ message: `Gagal membaca file: ${err.message}` });
+            return;
+        }
+        if (raw.length === 0) {
+            res.status(400).json({ message: "File kosong." });
+            return;
+        }
+        const headers = raw[0].map((h) => String(h ?? '').trim().replace(/^\uFEFF/, ''));
+        const expectedHeaders = type === 'dosen'
+            ? ['DOSEN', 'KODE', 'NIK/NIP', 'NIDN', 'EMAIL']
+            : ['No.', 'Nama', 'NIM'];
+        const missingHeaders = expectedHeaders.filter((h) => !headers.includes(h));
+        if (missingHeaders.length > 0) {
+            res.status(400).json({
+                message: `Header tidak sesuai untuk ${type === 'dosen' ? 'Dosen' : 'Mahasiswa'}. ` +
+                    `Ditemukan: [${headers.join(', ')}]. Diperlukan: [${expectedHeaders.join(', ')}].`,
+            });
+            return;
+        }
+        const objectData = raw.slice(1).map((row) => {
+            const cells = row;
+            const obj = {};
+            headers.forEach((header, index) => {
+                const cell = cells[index];
+                obj[header] = cell === undefined || cell === null ? '' : String(cell).trim();
+            });
+            return obj;
+        });
+        if (objectData.length === 0) {
+            res.status(400).json({ message: "File tidak memiliki baris data." });
+            return;
+        }
+        // Ambil user existing dari DB
+        const existing = await database_1.prisma.user.findMany({
+            where: { role: { in: ['STUDENT', 'LECTURER'] } },
+            select: { id: true, name: true },
+        });
+        const seenIds = new Set(existing.map((u) => String(u.id).trim().toLowerCase()));
+        const skipped = [];
+        const errors = [];
+        let imported = 0;
+        for (const [index, row] of objectData.entries()) {
+            let user = null;
+            if (type === 'mahasiswa') {
+                const id = (row['NIM'] ?? '').trim();
+                const name = (row['Nama'] ?? '').trim();
+                if (!id || !name) {
+                    errors.push({
+                        row: index + 2,
+                        message: "NIM dan Nama wajib diisi.",
+                    });
+                    continue;
+                }
+                user = { id, name, role: 'STUDENT' };
+            }
+            else {
+                const id = ((row['NIDN'] ?? '').trim() || (row['NIK/NIP'] ?? '').trim());
+                const name = (row['DOSEN'] ?? '').trim();
+                if (!id || !name) {
+                    errors.push({
+                        row: index + 2,
+                        message: "NIDN (atau NIK/NIP) dan Nama DOSEN wajib diisi.",
+                    });
+                    continue;
+                }
+                user = { id, name, role: 'LECTURER' };
+            }
+            const key = user.id.toLowerCase();
+            if (seenIds.has(key)) {
+                skipped.push({ id: user.id, name: user.name, reason: 'sudah terdaftar' });
+                continue;
+            }
+            seenIds.add(key);
+            try {
+                await database_1.prisma.user.create({
+                    data: { id: user.id, name: user.name, role: user.role },
+                });
+                imported += 1;
+            }
+            catch (err) {
+                const msg = err?.code === 'P2002'
+                    ? `ID ${user.id} sudah ada (race condition).`
+                    : 'Gagal menyimpan data.';
+                errors.push({ row: index + 2, message: msg });
+            }
+        }
+        res.json({ imported, skipped, errors });
+    }
+    catch (err) {
+        console.error('[admin/users/import] ERROR:', err);
+        res.status(500).json({ message: "Gagal mengimport data." });
+    }
+};
+exports.importUsers = importUsers;

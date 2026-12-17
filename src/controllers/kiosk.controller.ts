@@ -514,3 +514,76 @@ export const submitLecturerScore = async (
       .json({ success: false, message: "Gagal menyimpan penilaian." });
   }
 };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /api/v1/kiosk/lecturer-progress
+// Body: { idNumber }
+// Cek apakah dosen sudah menilai semua kategori untuk semua tim eligible.
+// Dipakai FE untuk auto-redirect ke login kiosk saat penilaian sudah lengkap.
+// ─────────────────────────────────────────────────────────────────────────────
+export const getLecturerProgress = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    const { idNumber } = req.body;
+    if (!idNumber) {
+      res
+        .status(400)
+        .json({ success: false, message: "idNumber wajib diisi." });
+      return;
+    }
+
+    const cleanId = String(idNumber).trim();
+    const user = await prisma.user.findUnique({ where: { id: cleanId } });
+    if (!user || user.role !== "LECTURER") {
+      res
+        .status(404)
+        .json({ success: false, message: "Dosen tidak ditemukan." });
+      return;
+    }
+
+    const demoMode = await isDemoMode();
+    const teams = await prisma.team.findMany({
+      where: {
+        isDemo: demoMode,
+        OR: [
+          { submission: null },
+          { submission: { is: { status: "APPROVED" } } },
+        ],
+      },
+      select: { id: true },
+    });
+
+    const teamIds = teams.map((t) => t.id);
+    const totalTasks = teamIds.length * ALL_CATEGORIES.length;
+
+    const doneTasks =
+      totalTasks === 0
+        ? 0
+        : await prisma.assessment.count({
+            where: {
+              voterId: cleanId,
+              isVoteOnly: false,
+              teamId: { in: teamIds },
+              category: { in: ALL_CATEGORIES },
+            },
+          });
+
+    const remainingTasks = Math.max(0, totalTasks - doneTasks);
+    res.status(200).json({
+      success: true,
+      data: {
+        allDone: totalTasks > 0 && remainingTasks === 0,
+        remainingTasks,
+        totalTasks,
+        doneTasks,
+      },
+    });
+  } catch (error) {
+    console.error("[kiosk/lecturer-progress] ERROR:", error);
+    res
+      .status(500)
+      .json({ success: false, message: "Gagal memeriksa progres penilaian." });
+  }
+};

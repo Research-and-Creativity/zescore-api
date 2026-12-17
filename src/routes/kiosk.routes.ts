@@ -3,6 +3,7 @@ import {
   listTeamsForKiosk,
   checkIdentity,
   checkRemaining,
+  getLecturerProgress,
   submitStudentVote,
   submitLecturerScore,
 } from "../controllers/kiosk.controller";
@@ -35,6 +36,12 @@ router.post("/check-identity", checkIdentity);
  * Cek kategori yang masih bisa divote/dinilai untuk kombinasi evaluator+tim.
  */
 router.post("/check-remaining", checkRemaining);
+
+/**
+ * POST /api/v1/kiosk/lecturer-progress
+ * Cek apakah dosen sudah menilai semua kategori untuk semua tim eligible.
+ */
+router.post("/lecturer-progress", getLecturerProgress);
 
 /**
  * POST /api/v1/kiosk/vote-student

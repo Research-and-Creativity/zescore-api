@@ -29,13 +29,7 @@ export const listTeamsForKiosk = async (
         ],
       },
       orderBy: { boothNumber: "asc" },
-      select: {
-        id: true,
-        teamName: true,
-        boothNumber: true,
-        // Untuk menampilkan "NamaTim | NamaProject" di grid pilihan tim.
-        submission: { select: { productName: true } },
-      },
+      select: { id: true, teamName: true, boothNumber: true },
     });
     res.status(200).json(teams);
   } catch (error) {
